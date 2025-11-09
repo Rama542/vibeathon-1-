@@ -1,0 +1,194 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  FOUNDER
+  INVESTOR
+}
+
+enum StartupStage {
+  IDEA
+  MVP
+  REVENUE
+  GROWTH
+}
+
+enum ConversationMode {
+  INVESTOR
+  FOUNDER
+}
+
+enum MessageSender {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  role          UserRole
+  hashedPassword String?
+  oauthProvider String?
+  oauthId       String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  startups      Startup[]
+  investor      Investor?
+  conversations Conversation[]
+  evaluations   Evaluation[]
+  auditLogs     AuditLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Startup {
+  id            String       @id @default(uuid())
+  founderId     String
+  companyName   String
+  industry      String
+  stage         StartupStage
+  askingAmount  Float
+  askingEquity  Float
+  tractionText  String       @db.Text
+  metrics       Json         @default("{}")
+  geography     String?
+  problemStatement String?    @db.Text
+  marketSize    Json?
+  competitiveAdvantage String? @db.Text
+  whyNow        String?      @db.Text
+  riskFactors   Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  founder       User         @relation(fields: [founderId], references: [id], onDelete: Cascade)
+  evaluations   Evaluation[]
+  conversations Conversation[]
+  interviews    Interview[]
+
+  @@index([founderId])
+  @@index([industry])
+  @@index([stage])
+}
+
+model Investor {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  firm              String
+  minCheck          Float
+  maxCheck          Float
+  industries        Json     @default("[]")
+  stagePreferences  Json     @default("[]")
+  portfolio         Json     @default("[]")
+  avoidingFactors   Json     @default("[]")
+  geography         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations     Conversation[]
+  evaluations       Evaluation[]
+
+  @@index([userId])
+}
+
+model Conversation {
+  id          String            @id @default(uuid())
+  userId      String
+  startupId   String?
+  investorId  String?
+  mode        ConversationMode
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startup     Startup?          @relation(fields: [startupId], references: [id], onDelete: SetNull)
+  investor    Investor?         @relation(fields: [investorId], references: [id], onDelete: SetNull)
+  messages    Message[]
+  interviews  Interview[]
+
+  @@index([userId])
+  @@index([mode])
+}
+
+model Message {
+  id              String        @id @default(uuid())
+  conversationId  String
+  sender          MessageSender
+  content         String        @db.Text
+  metadata        Json          @default("{}")
+  timestamp       DateTime      @default(now())
+
+  conversation    Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([timestamp])
+}
+
+model Evaluation {
+  id              String   @id @default(uuid())
+  startupId       String
+  evaluatorId     String
+  investorId      String?
+  tractionScore   Float
+  stageFitScore   Float
+  clarityScore    Float
+  riskScore       Float
+  totalScore      Float
+  computedAt      DateTime @default(now())
+
+  startup         Startup  @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  evaluator       User     @relation(fields: [evaluatorId], references: [id], onDelete: Cascade)
+  investor        Investor? @relation(fields: [investorId], references: [id], onDelete: SetNull)
+
+  @@index([startupId])
+  @@index([totalScore])
+}
+
+model Interview {
+  id              String       @id @default(uuid())
+  startupId       String
+  conversationId  String
+  stepIndex       Int
+  data            Json         @default("{}")
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  startup         Startup      @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([startupId])
+  @@index([conversationId])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  action    String
+  actorId   String
+  meta      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+model SystemConfig {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  @@index([key])
+}

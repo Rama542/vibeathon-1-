@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ideameet
+          POSTGRES_PASSWORD: ideameet123
+          POSTGRES_DB: ideameet_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: |
+          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v3
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint backend
+        run: cd apps/backend && pnpm lint
+
+      - name: Lint frontend
+        run: cd apps/frontend && pnpm lint
+
+      - name: Type check backend
+        run: cd apps/backend && pnpm typecheck
+
+      - name: Type check frontend
+        run: cd apps/frontend && pnpm typecheck
+
+      - name: Generate Prisma client
+        run: cd apps/backend && pnpm prisma generate
+        env:
+          DATABASE_URL: postgresql://ideameet:ideameet123@localhost:5432/ideameet_test
+
+      - name: Run backend tests
+        run: cd apps/backend && pnpm test
+        env:
+          DATABASE_URL: postgresql://ideameet:ideameet123@localhost:5432/ideameet_test
+          JWT_SECRET: test-secret
+
+      - name: Build backend
+        run: cd apps/backend && pnpm build
+
+      - name: Build frontend
+        run: cd apps/frontend && pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:3001
+          NEXT_PUBLIC_WS_URL: http://localhost:3001
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: lint-and-test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: apps/backend/Dockerfile
+          push: false
+          tags: ideameet-backend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build frontend Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: apps/frontend/Dockerfile
+          push: false
+          tags: ideameet-frontend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
